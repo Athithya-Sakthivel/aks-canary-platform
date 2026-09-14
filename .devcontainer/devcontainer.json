@@ -1,9 +1,6 @@
 {
   "name": "aks-canary-platform",
-  "build": {
-    "dockerfile": "Dockerfile",
-    "context": "."
-  },
+  "image": "ghcr.io/athithya-sakthivel/aks-canary-platform-devcontainer@sha256:ad94579e6f870756c11331e9f8ae6eebdb669751500a83bb69d73f68e6b4bfe6",
   "workspaceFolder": "/workspace",
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
   "remoteUser": "root",

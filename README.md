@@ -5,84 +5,19 @@ A production-style, end-to-end platform demonstrating **progressive delivery (ca
 The system deploys a React frontend and Spring Boot backend on AKS, routes external traffic through a Cloudflare Tunnel (no public IPs on nodes), and uses Argo Rollouts with Envoy Gateway to perform canary releases with automated validation and rollback.
 
 ---
+# Canary deployment lifecycle of a service
 
-## Table of Contents
-
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Prerequisites](#prerequisites)
-- [Repository Structure](#repository-structure)
-- [Deployment Guide](#deployment-guide)
-  - [PHASE 0: Local Environment Setup](#phase-0-local-environment-setup)
-  - [PHASE 1: Cloud Infrastructure](#phase-1-cloud-infrastructure)
-  - [PHASE 2: Canary Deployment](#phase-2-canary-deployment)
-  - [PHASE 3: Validation](#phase-3-validation)
-- [Observability](#observability)
-- [Local Development with Kind](#local-development-with-kind)
-- [Cleanup](#cleanup)
+![alt text](infra/archive/canary_deployment_lifecycle.png)
 
 ---
 
-## Architecture
+# Architecture
 
-```
-                          ┌────────────────────┐
-                          │    Internet        │
-                          └──────────┬─────────┘
-                                     │
-                                     ▼
-                          ┌────────────────────┐
-                          │  Cloudflare Edge   │
-                          └──────────┬─────────┘
-                                     │ (Tunnel — outbound only)
-                                     ▼
-                    ┌────────────────────────────────┐
-                    │   AKS Cluster (private)        │
-                    │                                │
-                    │   ┌──────────────────────┐     │
-                    │   │   cloudflared        │     │
-                    │   └──────────┬───────────┘     │
-                    │              ▼                 │
-                    │   ┌──────────────────────┐     │
-                    │   │   Envoy Gateway      │     │
-                    │   │   (Gateway API)      │     │
-                    │   └──────────┬───────────┘     │
-                    │              ▼                 │
-                    │   ┌──────────────────────┐     │
-                    │   │   Argo Rollouts      │     │
-                    │   │  (frontend/backend)  │     │
-                    │   └────┬─────────────┬───┘     │
-                    │        ▼             ▼         │
-                    │   ┌─────────┐   ┌──────────┐   │
-                    │   │Frontend │   │ Backend  │   │
-                    │   │(React)  │   │(Spring)  │   │
-                    │   └─────────┘   └────┬─────┘   │
-                    │                      ▼         │
-                    │              ┌────────────┐    │
-                    │              │ PostgreSQL │    │
-                    │              │ (private)  │    │
-                    │              └────────────┘    │
-                    └────────────────────────────────┘
-
-   Telemetry ────► Application Insights (workspace-based) ────► Log Analytics
-                                                                     │
-                                                                     ▼
-                                                            Azure Monitor Workbooks
-                                                            + Burn-Rate Alerts
-```
-
-**Key design decisions:**
-
-- **Cloudflare Tunnel** — Cluster is fully private; no inbound ports or public IPs.
-- **Envoy Gateway (Gateway API)** — Provides `GatewayClass: eg` for Argo Rollouts traffic routing on AKS.
-- **Argo Rollouts** — Canary with 0% → validate → 10% → observe → 100% promotion flow.
-- **External Secrets Operator** — Workload Identity Federation to Azure Key Vault; no long-lived credentials.
-- **OIDC everywhere** — Azure DevOps service connections use federated identity.
-- **Immutable image tags** — Every deployment uses a commit SHA, never `latest` or `v1/v2`.
+![alt text](infra/archive/system_architecture.png)
 
 ---
 
-## Tech Stack
+# Tech Stack
 
 | Layer                   | Technology                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------ |
@@ -96,34 +31,13 @@ The system deploys a React frontend and Spring Boot backend on AKS, routes exter
 | CI/CD                   | Azure DevOps Pipelines (OIDC, SHA-tagged images)                               |
 | IaC                     | OpenTofu (Terraform-compatible) with AzureRM 5.x                               |
 | Observability           | Application Insights, Log Analytics, Azure Monitor Workbooks, Burn-Rate Alerts |
-| Testing                 | Playwright (UI), k6 (load), Trivy (security scan)                              |
-
----
-
-## Prerequisites
-
-1. **Docker** installed and running without `sudo`:
-
-   ```bash
-   sudo usermod -aG docker $USER && newgrp docker
-   ```
-
-2. **VS Code + Dev Containers extension** — for reproducible toolchain (recommended):
-   - [Install Dev Containers](https://code.visualstudio.com/docs/devcontainers/containers)
-
-3. **Azure subscription** with permissions to create:
-   - AKS, Azure Monitor, Storage Account, Key Vault, PostgreSQL Flexible Server
-   - Entra ID, managed identities, Workload Identity Federation, RBAC
-
-4. **Cloudflare account** with a registered domain (DNS + Tunnel permissions).
-
-5. **Azure DevOps organization** — must be created manually via [portal](https://learn.microsoft.com/azure/devops/organizations/accounts/create-organization) if not already present.
+| Testing                 | Playwright (UI), k6 (load), Trivy & OpenGrep (security scan)                   |
 
 ---
 
 ## Repository Structure
 
-```
+```sh
 aks-canary-platform/
 ├── azure-pipelines/           # CI/CD pipelines + deploy scripts + tests
 │   ├── ci/                    # ci-backend, ci-frontend, ci-terraform, security scan
@@ -142,7 +56,7 @@ aks-canary-platform/
 │       └── generated/         # Rollouts, services, configmaps (from deploy scripts)
 ├── scripts/
 │   ├── aks/                   # cluster_bootstrap, auth, force-sync-secrets
-│   └── local/                 # kind bootstrap + canary simulation
+│   └── local/                 # staging kind cluster bootstrap + canary simulation
 └── services/
     ├── backend/               # Spring Boot (Java 21) + custom metrics
     └── frontend/              # React 19 + Application Insights browser SDK
@@ -150,7 +64,23 @@ aks-canary-platform/
 
 ---
 
-## Deployment Guide
+# Task API Canary Platform – Step-by-Step Deployment Guide
+
+## Prerequisites
+
+1. **Docker installed and running _without_ sudo access. Non root required for devcontainer stability. Run `sudo usermod -aG docker $USER && newgrp docker` if not already**
+2. **Visual Studio Code with the Dev Containers extension installed (for a deterministic environment): [devcontainers](https://code.visualstudio.com/docs/devcontainers/containers)**
+3. **An Azure subscription(Temporary resources, free tier or azure for students is sufficient)** with permissions to create:
+   - **Azure Kubernetes Service (AKS)** (Compute cluster)
+   - **Azure Monitor** (Application Insights & Log Analytics Workspace)
+   - **Azure Storage Account** (Terraform State Backend + ACR)
+   - **Key Vault** (Secrets Management)
+   - **Identity & Access** (Microsoft Entra ID, SAMI, Workload Identity Federation, RBAC)
+   - **Azure PostgreSQL for flexible server** (Postgres database for the application)
+   - **Azure DevOps Organization** (CI/CD Orchestration)
+4. **A Cloudflare account with a registered domain, with permissions to manage DNS records and create Cloudflare Tunnels (cloudflared)**
+
+---
 
 ### PHASE 0: Local Environment Setup
 
@@ -165,7 +95,7 @@ code .
 
 In VS Code: `Ctrl+Shift+P` → **Dev Containers: Rebuild Container Without Cache**
 
-> First-time build takes **10–20 minutes**.
+> First-time build takes **5-15 minutes depending on network speed**. You may create a [github codespace](https://docs.github.com/en/codespaces/developing-in-a-codespace/creating-a-codespace-for-a-repository#about-creating-a-codespace-for-a-repository) instead if network is slow
 
 #### 0.2 — Configure Git and GitHub CLI
 
@@ -185,7 +115,7 @@ Choose:
 #### 0.3 — Create your private repo
 
 ```sh
-export REPO_NAME="aks-canary-platform"
+export REPO_NAME="aks-canary-platform" # or any name
 git remote remove origin 2>/dev/null || true
 gh repo create "$REPO_NAME" --private >/dev/null 2>&1
 REMOTE_URL="https://github.com/$(gh api user | jq -r .login)/$REPO_NAME.git"
@@ -194,81 +124,88 @@ git branch -M main 2>/dev/null || true
 git push -u origin main
 git pull
 git remote -v
+echo "[INFO] A private repo '$REPO_NAME' created and pushed. Only visible from your account."
 ```
 
-#### 0.4 — Log in to Azure
+#### 0.4 — Log in to Azure and select your subscription id
 
 ```bash
 az login
-az account set --subscription "<your-subscription-id>"
+```
+
+
+<details>
+<summary>▶ Expected outputs</summary>
+
+![](infra/archive/azure_login_success.png)
+
+</details>
+
+
+---
+
+## PHASE 1: Set Up All Cloud Infrastructure
+
+### PHASE 1.1: Set Up Cloudflare Tunnel for Edge Access and DNS
+
+Creates DNS records and a Cloudflare Tunnel that securely routes traffic to the cluster — no load balancers or public IPs needed. A Global API Key is required once for simplified automation. The script waits for you to authorize the Cloudflare Tunnel with your domain.
+
+```sh
+export CLOUDFLARE_ACCOUNT_ID=   # https://dash.cloudflare.com/profile/api-tokens > API Keys
+export CLOUDFLARE_GLOBAL_API_KEY= # Cloudflare dashboard > Account Home > Search and enter "Copy account ID".
+export CLOUDFLARE_EMAIL=       # example: "athithya651@gmail.com"
+export DOMAIN=                 # example: "athithya.site"
+bash infra/terraform/edge/run.sh --apply
 ```
 
 <details>
-<summary>▶ Expected output</summary>
+<summary>▶ Expected outputs</summary>
 
-<!-- Insert screenshot: Azure login success -->
+![alt text](infra/archive/cloudflare_login.png)
+---
+![alt text](infra/archive/authorize_tunnel.png)
+---
+![alt text](infra/archive/cloudflare_tf_outputs.png)
+---
 
 </details>
 
 ---
 
-### PHASE 1: Cloud Infrastructure
+### PHASE 1.2: Azure DevOps Organization Setup (Manual, No API Automation Available)
 
-#### 1.1 — Cloudflare Tunnel + DNS
+If you do not already have an Azure DevOps organization, create one via the [official guide](https://learn.microsoft.com/en-in/azure/devops/organizations/accounts/create-organization?view=azure-devops#create-an-organization-1). Automated organization creation is unsupported; all organizations must be created manually through the web portal.
 
-Creates a Cloudflare Tunnel and a DNS CNAME that routes `app.<domain>` to the AKS cluster without any public IP.
-
-```sh
-export CLOUDFLARE_ACCOUNT_ID=      # Cloudflare dashboard → Account Home → "Copy account ID"
-export CLOUDFLARE_GLOBAL_API_KEY=  # https://dash.cloudflare.com/profile/api-tokens → Global API Key
-export CLOUDFLARE_EMAIL=           # your@email.com
-export DOMAIN=                     # example: athithya.site
-
-bash infra/terraform/edge/run.sh --apply
-```
+Microsoft recommends using GitHub as the primary repository and source of truth for source code instead of Azure Repos, with Azure DevOps focused on CI/CD orchestration. This guide follows that recommended approach.
 
 <details>
 <summary>▶ Expected output</summary>
 
-<!-- Insert screenshot: Cloudflare login, tunnel outputs, DNS record -->
-
+![alt text](infra/archive/azure_devops_org_creation.png)
 </details>
 
-#### 1.2 — Azure DevOps Organization (Manual)
+---
 
-Automated organization creation is not supported. Create one via the [official guide](https://learn.microsoft.com/azure/devops/organizations/accounts/create-organization).
+### PHASE 1.2: Bootstrap Azure DevOps, Terraform remote Backend and secrets (one time, locally)
 
-Microsoft recommends **GitHub as the source of truth** and Azure DevOps for **CI/CD orchestration**. This guide follows that pattern.
+This script provisions the Terraform state backend and bootstraps Azure DevOps (project, GitHub service connection, OIDC federation, Key vault, service connections, and security scan pipeline). Upon success, it trigger Terraform CI pipeline and outputs the pipeline URLs. Idempotent.
 
-<details>
-<summary>▶ Expected output</summary>
-
-<!-- Insert screenshot: Azure DevOps organization + PAT creation -->
-
-</details>
-
-#### 1.3 — Bootstrap Azure DevOps + Terraform Backend
-
-One-time bootstrap. Creates:
-
-- Azure DevOps project + 3 pipelines (security scan, Terraform CI, Terraform CD)
-- OIDC service connections (`azdo-oidc-ci`, `azdo-oidc-cd`)
-- GitHub PAT service connection
-- Key Vault (`kv-azdo-bootstrap-<suffix>`) for `azdo-pat`
-- Remote state storage account
-- Variable group for Terraform
+This phase provisions Workload Identity Federation (WIF) so the downstream CI/CD pipelines authenticate via OIDC — no stored secrets, no certificates, no rotation.
 
 ```bash
-# One-time PATs
+# One time secrets
 export TF_VAR_AZDO_ORG_SERVICE_URL="https://dev.azure.com/<organization_name>"
-export TF_VAR_AZDO_GITHUB_SERVICE_CONNECTION_PAT="<github-pat>"    # https://github.com/settings/tokens/new
-export TF_VAR_AZDO_PERSONAL_ACCESS_TOKEN="<azure-devops-pat>"      # Azure DevOps → User Settings → Tokens
+export TF_VAR_AZDO_GITHUB_SERVICE_CONNECTION_PAT="<github-pat>" # Generate at https://github.com/settings/tokens/new
 
-# Environment values
-export TF_VAR_location=centralindia
-export TF_VAR_alert_email_address=your@email.com
-export TF_VAR_DOMAIN=athithya.site
-export TF_VAR_owner=<your-username>
+# AZDO variable group entries
+export TF_VAR_location=centralindia          # AzureCloud service tags for Azure DevOps and AKS authentication verified available in centralindia
+export TF_VAR_alert_email_address=           # example athithya651@gmail.com
+export TF_VAR_DOMAIN=                        # example athithya.site
+export TF_VAR_owner=                         # give any username for tags
+
+# key vault secrets (non derivables)
+export TF_VAR_AZDO_PERSONAL_ACCESS_TOKEN="<azure-devops-pat>"   # Generate at https://dev.azure.com/<organization_name>/_usersSettings/tokens
+
 
 bash infra/terraform/bootstrap/bootstrap.sh --create
 sleep 5
@@ -276,9 +213,11 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 ```
 
 <details>
-<summary>▶ Expected output</summary>
+<summary>▶ Expected outputs</summary>
 
-<!-- Insert screenshot: bootstrap success, pipeline URLs -->
+![alt text](infra/archive/azdo_pat_create.png)
+
+![alt text](infra/archive/bootstrap.png)
 
 </details>
 
