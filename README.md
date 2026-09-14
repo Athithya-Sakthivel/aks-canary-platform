@@ -1,65 +1,96 @@
 # Task API Canary Platform
 
-A production-style, end-to-end platform demonstrating **progressive delivery (canary deployments)** on Azure Kubernetes Service with full **observability**, **GitOps-driven CI/CD**, and **zero-trust secret management**.
+### A production-style reference implementation of **progressive delivery on Kubernetes** — demonstrating canary releases, automated rollback, SLO-driven alerting, and zero-trust secret management on Azure.
 
-The system deploys a React frontend and Spring Boot backend on AKS, routes external traffic through a Cloudflare Tunnel (no public IPs on nodes), and uses Argo Rollouts with Envoy Gateway to perform canary releases with automated validation and rollback.
+### Two simple apps (React frontend, Spring Boot backend) deployed on AKS, exposed through a Cloudflare Tunnel with no public IPs on nodes. Argo Rollouts drives canary traffic shifting through Envoy Gateway, with k6 and Playwright validating each canary before promotion.
 
 ---
-# Canary deployment lifecycle of a service
+
+![alt text](infra/archive/canary.gif)
+
+---
+
+## What This Demonstrates
+
+| Capability | Implementation |
+|-----------|----------------|
+| **Progressive delivery** | Argo Rollouts canary with 0% → 10% → 100% traffic shifting |
+| **Automated rollback** | Fails fast on bad canary; reverts to previous stable SHA with no manual intervention |
+| **SLO-driven alerting** | Burn-rate alerts on a 99.9% availability target |
+| **Zero-trust CI/CD** | OIDC federation — no long-lived service principal secrets |
+| **Zero-trust runtime secrets** | Azure Workload Identity → External Secrets Operator → Kubernetes |
+| **Private-by-default networking** | Cloudflare Tunnel ingress, private PostgreSQL endpoint, no public IPs on nodes |
+| **Full observability** | Four Azure Monitor Workbooks fed from browser, backend, and cluster telemetry |
+| **Reproducible local parity** | The same stack runs on a local kind cluster with one script |
+
+---
+
+## Canary Deployment Lifecycle
+
+Every canary follows the same safe path. If validation fails at any step, the rollout aborts and the previous stable version continues serving traffic — no manual rollback required.
 
 ![alt text](infra/archive/canary_deployment_lifecycle.png)
 
 ---
 
-# Architecture
+## Architecture
+
+External traffic enters through a Cloudflare Tunnel (outbound-only from the cluster), lands on Envoy Gateway, and is routed to Argo Rollouts-managed stable and canary ReplicaSets. Azure resources — AKS, PostgreSQL, Key Vault, Log Analytics — are provisioned entirely by OpenTofu.
 
 ![alt text](infra/archive/system_architecture.png)
 
 ---
 
-# Tech Stack
+## Tech Stack
 
-| Layer                   | Technology                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------ |
-| Frontend                | React 19, Vite, nginx-unprivileged, Application Insights browser SDK           |
-| Backend                 | Spring Boot 3.5 (Java 21), Flyway, Micrometer, App Insights Java agent         |
-| Database                | Azure Database for PostgreSQL Flexible Server (private endpoint)               |
-| Container Orchestration | AKS with Azure CNI Overlay + Cilium dataplane                                  |
-| Ingress                 | Cloudflare Tunnel + Envoy Gateway (Gateway API)                                |
-| Progressive Delivery    | Argo Rollouts (Gateway API plugin) + HPA                                       |
-| Secrets                 | Azure Key Vault + External Secrets Operator (Workload Identity)                |
-| CI/CD                   | Azure DevOps Pipelines (OIDC, SHA-tagged images)                               |
-| IaC                     | OpenTofu (Terraform-compatible) with AzureRM 5.x                               |
-| Observability           | Application Insights, Log Analytics, Azure Monitor Workbooks, Burn-Rate Alerts |
-| Testing                 | Playwright (UI), k6 (load), Trivy & OpenGrep (security scan)                   |
+| Layer | Technology |
+|-------|------------|
+| **Frontend** | React 19, Vite, nginx-unprivileged, Application Insights JS SDK |
+| **Backend** | Spring Boot 3.5 (Java 21), Flyway, Micrometer, App Insights Java agent 3.7.9 |
+| **Database** | Azure PostgreSQL Flexible Server (private endpoint) |
+| **Orchestration** | AKS with Azure CNI Overlay + Cilium dataplane |
+| **Ingress** | Cloudflare Tunnel + Envoy Gateway (Gateway API) |
+| **Progressive delivery** | Argo Rollouts (Gateway API plugin) + HPA |
+| **Secrets** | Azure Key Vault + External Secrets Operator (Workload Identity) |
+| **CI/CD** | Azure DevOps Pipelines (OIDC, immutable SHA-tagged images) |
+| **IaC** | OpenTofu with AzureRM 5.x |
+| **Observability** | Application Insights, Log Analytics, Azure Monitor Workbooks, Burn-Rate Alerts |
+| **Testing** | k6 (load), Playwright (UI), Trivy + OpenGrep (security scan) |
 
 ---
 
-## Repository Structure
+## Security Posture
 
-```sh
+| Control | Implementation |
+|---------|----------------|
+| **Credentialless CI/CD** | OIDC federation — no service principal secrets stored |
+| **Credentialless runtime** | Workload Identity Federation for ESO → Key Vault |
+| **Private cluster** | AKS API server restricted to `AzureCloud` service tag + engineer allowlist |
+| **Private database** | PostgreSQL reachable only through a Private Endpoint |
+| **Immutable images** | All deployments reference commit SHAs; mutable tags rejected |
+| **Hardened pods** | Non-root users, read-only root filesystems, dropped capabilities |
+| **Default-deny networking** | Cilium NetworkPolicies enforce zero-trust pod-to-pod traffic |
+| **Least-privilege RBAC** | Separate CI (plan-only) and CD (deploy) identities |
+
+---
+
+## Repository Layout
+
+```
 aks-canary-platform/
-├── azure-pipelines/           # CI/CD pipelines + deploy scripts + tests
-│   ├── ci/                    # ci-backend, ci-frontend, ci-terraform, security scan
-│   ├── cd/                    # cd-backend, cd-frontend, cd-terraform
-│   ├── scripts/               # backend-deploy.sh, frontend-deploy.sh, trivy_report.py
-│   └── tests/                 # k6 load tests, Playwright UI tests
+├── azure-pipelines/        CI/CD pipelines, deploy scripts, k6 + Playwright tests
 ├── infra/
 │   ├── terraform/
-│   │   ├── bootstrap/         # Azure DevOps project, pipelines, service connections
-│   │   ├── main/              # AKS, networking, PostgreSQL, ACR, observability
-│   │   └── edge/              # Cloudflare Tunnel + DNS
-│   └── k8s/
-│       ├── cloudflared/       # Cloudflared Helm chart
-│       ├── externalsecrets/   # ESO ClusterSecretStore + ExternalSecrets
-│       ├── cilium/            # NetworkPolicies (kind parity)
-│       └── generated/         # Rollouts, services, configmaps (from deploy scripts)
+│   │   ├── bootstrap/      Azure DevOps project, pipelines, OIDC service connections
+│   │   ├── main/           AKS, networking, PostgreSQL, ACR, observability
+│   │   └── edge/           Cloudflare Tunnel + DNS
+│   └── k8s/                Helm charts: cloudflared, ESO, network policies
 ├── scripts/
-│   ├── aks/                   # cluster_bootstrap, auth, force-sync-secrets
-│   └── local/                 # staging kind cluster bootstrap + canary simulation
+│   ├── aks/                Cluster bootstrap, auth, secret sync helpers
+│   └── local/              Kind cluster bootstrap + canary simulation
 └── services/
-    ├── backend/               # Spring Boot (Java 21) + custom metrics
-    └── frontend/              # React 19 + Application Insights browser SDK
+    ├── backend/            Spring Boot API with custom Micrometer metrics
+    └── frontend/           React SPA with Application Insights browser SDK
 ```
 
 ---
@@ -297,173 +328,198 @@ CI builds the images, pushes them to ACR with a SHA tag, and auto triggers CD pi
 
 ```sh
 echo "--" >> services/backend/src/trigger.txt
-git add . && git commit -m "Triggering backend canary" && git push origin main
+git add . && git commit -m "Trigger backend canary" && git push origin main
 ```
 
-Watch live from the terminal:
+The canary progresses through three steps. If validation fails, the script automatically rolls back to the previous stable image.
+
+1. **0%** — k6 validates the canary pods
+2. **10%** — two-minute observation window
+3. **100%** — promoted to stable
+
+---
+
+**Wait few minutes for `backend-ci` to complete — it auto-triggers `backend-cd` and then Watch it live:**
 
 ```bash
 kubectl argo rollouts get rollout backend -n task-api -w
 ```
 
-The canary progresses through:
-
-1. **0%** → k6 validation against canary pods
-2. **10%** → 2-minute observation
-3. **100%** → promoted to stable
-
-If validation fails, the script auto-rolls back to the previous stable image.
-
 <details>
 <summary>▶ Expected output</summary>
 
-<!-- Insert screenshot: Argo Rollouts canary progression -->
+![alt text](infra/archive/backend_canary_1.png)
+![alt text](infra/archive/backend_canary_2.png)
 
 </details>
 
-#### 2.3 — Trigger Frontend Canary
+---
+
+### PHASE 2.3 — Trigger Frontend Canary
 
 ```sh
 echo "--" >> services/frontend/src/trigger.txt
 git add . && git commit -m "Trigger frontend canary" && git push origin main
 ```
 
-Watch:
+The frontend canary runs **Playwright** and **k6** validation against the canary service before promotion.
+
+**Wait few minutes for `frontend CI` to complete — it auto-triggers `frontend CD`. Watch it live:**
 
 ```bash
 kubectl argo rollouts get rollout frontend -n task-api -w
 ```
 
-Frontend canary runs **Playwright** + **k6** validation against the canary service before promotion.
-
 <details>
 <summary>▶ Expected output</summary>
 
-<!-- Insert screenshot: frontend canary progression -->
+![alt text](infra/archive/frontend_canary_initial.png)
+![alt text](infra/archive/frontend_canary_final.png)
 
 </details>
 
 ---
 
-### PHASE 3: Validation
+## PHASE 3 — Simulate Failure and Auto-Rollback (Optional)
 
-#### 3.1 — Observability Dashboards
+Force a canary failure to demonstrate Argo Rollouts reverting to the previous stable release.
 
-Four Azure Monitor Workbooks are deployed automatically by Terraform:
+### 1. Build the demo canary image
 
-| Workbook            | Focus                                                                            |
-| ------------------- | -------------------------------------------------------------------------------- |
-| **Application SLO** | Availability, P95 latency, request count, error rate, business metrics, JVM heap |
-| **Infrastructure**  | AKS API errors, node CPU/memory/disk, pod restarts                               |
-| **Database**        | PostgreSQL connections, CPU, storage                                             |
-| **Canary Release**  | Stable vs canary traffic split, error rate, P95 latency, exceptions              |
+```bash
+ACR="$(tofu -chdir=infra/terraform/main output -raw acr_login_server)"
+SHA="$(kubectl get rollout backend -n task-api -o jsonpath='{.spec.template.spec.containers[0].image}' | awk -F: '{print $2}')"
+
+docker build --platform linux/amd64 \
+  -t "${ACR}/backend:demo-faulty" services/backend/
+
+az acr login --name "${ACR%%.*}"
+docker push "${ACR}/backend:demo-faulty"
+```
+
+---
+
+### 2. Inject a fault into the backend Secret
+
+```bash
+kubectl patch secret backend-secrets -n task-api --type merge \
+  -p '{"stringData":{"DATABASEURL":"jdbc:postgresql://dead-host:5432/taskdb"}}'
+```
+
+---
+
+### 3. Deploy the faulty canary
+
+```bash
+bash azure-pipelines/scripts/backend-deploy.sh \
+  --canary \
+  --image "${ACR}/backend:demo-faulty" \
+  --qps 5 --p95-threshold 500 --error-threshold 0.01 \
+  --duration 15s --observation-duration 10s
+```
+
+---
+
+### 4. Watch the auto-rollback to previous stable
+
+```bash
+kubectl argo rollouts get rollout backend -n task-api -w
+```
+
+Expected sequence: canary fails validation → `on_exit` trap fires → `argo rollouts abort` → previous stable SHA restored → rollout reports `Healthy`.
+
+<details>
+<summary>▶ Expected outputs</summary>
+
+![alt text](infra/archive/intentional_error.png)
+![alt text](infra/archive/rollback_to_stable.png)
+
+</details>
+
+---
+
+### 5. Restore the Secret and reset the faulty rollout
+
+```bash
+kubectl annotate externalsecret backend-secrets -n task-api \
+  force-sync="$(date +%s)" --overwrite
+
+kubectl argo rollouts restart backend -n task-api
+```
+
+The `force-sync` annotation makes ESO re-read the correct `DATABASEURL` from Key Vault, and the rollout restart propagates it to new pods — returning the cluster to a clean stable state.
+
+---
+
+<details>
+<summary>▶ Expected output</summary>
+
+![alt text](infra/archive/latest_revision_current_stable.png)
+
+</details>
+
+---
+
+## PHASE 4: Observability Dashboards
+
+Three telemetry layers feed a single workspace-based Application Insights resource:
+
+```
+┌─────────────────────┐  ┌─────────────────────┐  ┌─────────────────────┐
+│ Browser (JS SDK)    │  │ Backend (Java agent)│  │ Kubernetes logs     │
+│ ───────────────     │  │ ───────────────     │  │ ───────────────     │
+│ Page views          │  │ HTTP requests       │  │ AKS control plane   │
+│ Fetch / XHR         │  │ JDBC dependencies   │  │ Node metrics        │
+│ Browser errors      │  │ Exceptions, metrics │  │ Pod restarts        │
+└──────────┬──────────┘  └──────────┬──────────┘  └──────────┬──────────┘
+           │                        │                        │
+           └────────────┬───────────┴────────────┬───────────┘
+                        ▼                        ▼
+         ┌───────────────────────────────────────────────────┐
+         │      Application Insights + Log Analytics         │
+         │ AppRequests · AppDependencies · AppExceptions     │
+         │ AppTraces · AppMetrics · AKSControlPlane          │
+         │ AzureMetrics · KubePodInventory · PGSQLServerLogs │
+         └───────────────────────┬───────────────────────────┘
+                                 │
+                 ┌───────────────┴───────────────┐
+                 ▼                               ▼
+     ┌───────────────────────┐       ┌───────────────────────┐
+     │ Workbooks             │       │ Burn-Rate Alerts      │
+     │ ───────────           │       │ ───────────           │
+     │ Application SLO       │       │ Fast: 20× over 5m     │
+     │ Infrastructure        │       │ Slow: 5× over 1h      │
+     │ Database              │       │ Target: 99.9% SLO     │
+     │ Canary Release        │       │                       │
+     └───────────────────────┘       └───────────────────────┘
+```
+
+| Layer | Instrumentation |
+|-------|-----------------|
+| **Browser** | Application Insights JS SDK |
+| **Backend** | Application Insights Java agent 3.7.9 |
+| **Kubernetes** | AKS diagnostic settings + Container Insights |
+
+---
 
 **Access:**
 
 1. Open [Azure Portal](https://portal.azure.com)
 2. Go to resource group **`rg-taskapi-stg`**
-3. Select a workbook, e.g. **Task API Canary Release**
+3. Select a workbook, e.g. **Task API Application SLO**
 4. Click **Open Workbook**
 
 <details>
-<summary>▶ Expected output</summary>
+<summary>▶ Expected outputs</summary>
 
-<!-- Insert screenshot: workbook dashboards -->
-
-</details>
-
-#### 3.2 — End-to-End User Flow
-
-Open `https://app.<your-domain>` in a browser:
-
-1. Click **Register** → create a new user
-2. Log in
-3. Create a task
-4. Refresh the page — the task should persist
-
-<details>
-<summary>▶ Expected output</summary>
-
-<!-- Insert screenshot: working app -->
+![alt text](infra/archive/app_insights.png)
+![alt text](infra/archive/task_api_app_slo_1.png)
+![alt text](infra/archive/task_api_app_slo_2.png)
 
 </details>
 
 ---
 
-## Observability
-
-The platform emits telemetry from **three layers** into a single Application Insights resource (workspace-based):
-
-```
-Browser (JS SDK)     Backend (Java agent)     Kubernetes (diagnostic logs)
-      │                     │                          │
-      ▼                     ▼                          ▼
-┌─────────────────────────────────────────────────────────┐
-│        Application Insights + Log Analytics             │
-│  AppRequests · AppDependencies · AppExceptions          │
-│  AppTraces · AppMetrics · AKSControlPlane               │
-│  AzureMetrics · KubePodInventory · PGSQLServerLogs      │
-└─────────────────────────────────────────────────────────┘
-      │                                    │
-      ▼                                    ▼
-  Workbooks                          Burn-Rate Alerts
-  (4 dashboards)                     (99.9% SLO)
-```
-
-### Key Signals
-
-| Signal                     | Source               | Used by                 |
-| -------------------------- | -------------------- | ----------------------- |
-| Request volume & latency   | Browser + backend    | Application SLO         |
-| Error rate                 | Both                 | Application SLO, Canary |
-| Custom business metrics    | `MetricsConfig.java` | Application SLO         |
-| Dependency calls           | JDBC + fetch         | Canary                  |
-| Exceptions                 | Both                 | Canary                  |
-| Node CPU/memory/disk       | AzureMetrics         | Infrastructure          |
-| Pod restarts               | KubePodInventory     | Infrastructure          |
-| DB connections/CPU/storage | AzureMetrics         | Database                |
-| API server errors          | AKSControlPlane      | Infrastructure          |
-
-### SLO and Burn-Rate Alerts
-
-| Parameter        | Value                                |
-| ---------------- | ------------------------------------ |
-| Availability SLO | 99.9%                                |
-| Error budget     | 0.1%                                 |
-| Fast burn alert  | 20× (2.0% error over 5 min)          |
-| Slow burn alert  | 5× (0.5% error over 1 hour)          |
-| Alert target     | Email via Azure Monitor Action Group |
-
-All alerts fire on **burn rate**, not raw thresholds, minimizing false positives while catching real SLO erosion.
-
----
-
-## Local Development with Kind
-
-You can simulate the entire platform locally (without Azure) using a **kind** cluster. The local setup mirrors the AKS configuration: Cilium + Gateway API + Argo Rollouts + ESO.
-
-```bash
-# 1. Bootstrap kind cluster with Cilium, Gateway API, Argo Rollouts, ESO
-bash scripts/local/cluster_bootstrap.sh
-
-# 2. Install Helm charts (ESO config, cloudflared, cilium)
-bash scripts/local/setup_charts.sh
-
-# 3. Deploy apps + PostgreSQL
-bash scripts/local/setup_apps.sh
-bash scripts/local/deploy-postgres.sh
-
-# 4. Deploy stable rollouts
-bash azure-pipelines/scripts/backend-deploy.sh --stable --stable-tag v1
-bash azure-pipelines/scripts/frontend-deploy.sh --stable --stable-tag v1
-
-# 5. Simulate full canary lifecycle with auto-rollback
-bash scripts/local/simulate_canary_lifecycle.sh
-```
-
-Local canary uses tuned thresholds for single-node kind (QPS=2, P95=20s) to avoid resource contention.
-
----
 
 ## Cleanup
 
@@ -485,25 +541,9 @@ Then manually delete the Azure DevOps organization if no longer needed.
 
 ---
 
-## Security Notes
+<details>
+<summary>▶ Expected output</summary>
 
-- **No long-lived credentials**: OIDC for Azure DevOps, Workload Identity for ESO → Key Vault.
-- **Private AKS**: No public IPs; API server restricted to `AzureCloud` service tag + engineer IPs.
-- **Private PostgreSQL**: Only reachable via Private Endpoint.
-- **Non-root containers**: All pods run as non-root with read-only root filesystems where supported.
-- **Immutable image tags**: Deployments reference commit SHAs, never mutable tags.
-- **Network policies**: Cilium NetworkPolicies enforce default-deny within the cluster.
+![alt text](infra/archive/destroy.png)
 
----
-
-## Troubleshooting
-
-| Symptom                           | Likely cause                          | Fix                                                       |
-| --------------------------------- | ------------------------------------- | --------------------------------------------------------- |
-| `kubectl` timeout to AKS API      | Your IP not in authorized ranges      | Add via `az aks update --api-server-authorized-ip-ranges` |
-| Backend `CrashLoopBackOff`        | Wrong DB credentials in Key Vault     | Verify `DatabaseUsername` = `taskuser`                    |
-| Canary stuck at `Paused`          | Pause step hit, waiting for promotion | `kubectl argo rollouts promote <rollout> -n task-api`     |
-| `UNVERSIONED` in canary dashboard | `AppVersion` not set on pods          | Verify `OTEL_RESOURCE_ATTRIBUTES` env in rollout          |
-| `ImagePullBackOff`                | ACR auth missing                      | Verify kubelet identity has `AcrPull` on ACR              |
-
----
+</details>
