@@ -1,8 +1,10 @@
 # Task API Canary Platform
 
-### A production-style reference implementation of **progressive delivery on Kubernetes** — demonstrating canary releases, automated rollback, SLO-driven alerting, and zero-trust secret management on Azure.
+### A production-style reference implementation of progressive delivery on Kubernetes — canary releases, automated rollback, full-stack observability, and zero-trust security on Azure.
 
-### Two simple apps (React frontend, Spring Boot backend) deployed on AKS, exposed through a Cloudflare Tunnel with no public IPs on nodes. Argo Rollouts drives canary traffic shifting through Envoy Gateway, with k6 and Playwright validating each canary before promotion.
+### Two simple apps (React + Spring Boot) on AKS, exposed via Cloudflare Tunnel — no public IPs on nodes.
+
+### Argo Rollouts drives canary traffic shifting through Envoy Gateway, with k6 and Playwright validating every promotion before it reaches stable.
 
 ---
 
@@ -16,7 +18,6 @@
 |-----------|----------------|
 | **Progressive delivery** | Argo Rollouts canary with 0% → 10% → 100% traffic shifting |
 | **Automated rollback** | Fails fast on bad canary; reverts to previous stable SHA with no manual intervention |
-| **SLO-driven alerting** | Burn-rate alerts on a 99.9% availability target |
 | **Zero-trust CI/CD** | OIDC federation — no long-lived service principal secrets |
 | **Zero-trust runtime secrets** | Azure Workload Identity → External Secrets Operator → Kubernetes |
 | **Private-by-default networking** | Cloudflare Tunnel ingress, private PostgreSQL endpoint, no public IPs on nodes |
@@ -197,7 +198,6 @@ bash infra/terraform/edge/run.sh --apply
 ![alt text](infra/archive/authorize_tunnel.png)
 ---
 ![alt text](infra/archive/cloudflare_tf_outputs.png)
----
 
 </details>
 
@@ -213,6 +213,7 @@ Microsoft recommends using GitHub as the primary repository and source of truth 
 <summary>▶ Expected output</summary>
 
 ![alt text](infra/archive/azure_devops_org_creation.png)
+
 </details>
 
 ---
@@ -248,9 +249,10 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 
 ![alt text](infra/archive/azdo_pat_create.png)
 
-![alt text](infra/archive/bootstrap.png)
+---
 
 ![alt text](infra/archive/bootstrap_outputs.png)
+
 </details>
 
 ---
@@ -268,6 +270,8 @@ This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights,
 
 
 ![alt text](infra/archive/tf_main_run.png)
+
+---
 
 ![alt text](infra/archive/tf_main_outputs.png)
 
@@ -291,9 +295,11 @@ kubectl get clustersecretstore azure-keyvault
 <details>
 <summary>▶ Expected outputs</summary>
 
-![alt text](infra/archive/user_id_add.png)
+![alt text](infra/archive/user_ip_add.png)
 
-![alt text](infra/archive/aks_platform_setup.png)
+---
+
+![alt text](infra/archive/kube_system_setup.png)
 
 </details>
 
@@ -348,8 +354,7 @@ kubectl argo rollouts get rollout backend -n task-api -w
 <details>
 <summary>▶ Expected output</summary>
 
-![alt text](infra/archive/backend_canary_1.png)
-![alt text](infra/archive/backend_canary_2.png)
+![alt text](infra/archive/backend_canary_initial.png)
 
 </details>
 
@@ -454,7 +459,7 @@ The `force-sync` annotation makes ESO re-read the correct `DATABASEURL` from Key
 <details>
 <summary>▶ Expected output</summary>
 
-![alt text](infra/archive/latest_revision_current_stable.png)
+![alt text](infra/archive/latest_revision_final_stable.png)
 
 </details>
 
@@ -515,7 +520,7 @@ Three telemetry layers feed a single workspace-based Application Insights resour
 ![alt text](infra/archive/app_insights.png)
 ![alt text](infra/archive/task_api_app_slo_1.png)
 ![alt text](infra/archive/task_api_app_slo_2.png)
-
+![alt text](infra/archive/alert.png)
 </details>
 
 ---
@@ -538,8 +543,6 @@ bash infra/terraform/bootstrap/bootstrap.sh --delete --force
 ```
 
 Then manually delete the Azure DevOps organization if no longer needed.
-
----
 
 <details>
 <summary>▶ Expected output</summary>
