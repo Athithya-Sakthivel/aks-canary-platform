@@ -135,7 +135,7 @@ az login
 
 
 <details>
-<summary>▶ Expected outputs</summary>
+<summary>▶ Expected output</summary>
 
 ![](infra/archive/azure_login_success.png)
 
@@ -146,7 +146,7 @@ az login
 
 ## PHASE 1: Set Up All Cloud Infrastructure
 
-### PHASE 1.1: Set Up Cloudflare Tunnel for Edge Access and DNS
+### PHASE 1.1: Set Up Cloudflare Tunnel for Edge Access and DNS. [Docs](infra/terraform/edge/README.md)
 
 Creates DNS records and a Cloudflare Tunnel that securely routes traffic to the cluster — no load balancers or public IPs needed. A Global API Key is required once for simplified automation. The script waits for you to authorize the Cloudflare Tunnel with your domain.
 
@@ -172,7 +172,7 @@ bash infra/terraform/edge/run.sh --apply
 
 ---
 
-### PHASE 1.2: Azure DevOps Organization Setup (Manual, No API Automation Available)
+### PHASE 1.2: Azure DevOps Organization Setup (Manual, No API Automation Available). 
 
 If you do not already have an Azure DevOps organization, create one via the [official guide](https://learn.microsoft.com/en-in/azure/devops/organizations/accounts/create-organization?view=azure-devops#create-an-organization-1). Automated organization creation is unsupported; all organizations must be created manually through the web portal.
 
@@ -186,11 +186,11 @@ Microsoft recommends using GitHub as the primary repository and source of truth 
 
 ---
 
-### PHASE 1.2: Bootstrap Azure DevOps, Terraform remote Backend and secrets (one time, locally)
+### PHASE 1.2: Bootstrap Azure DevOps, Terraform remote Backend and secrets. [Docs](infra/terraform/bootstrap/README.md)
 
 This script provisions the Terraform state backend and bootstraps Azure DevOps (project, GitHub service connection, OIDC federation, Key vault, service connections, and security scan pipeline). Upon success, it trigger Terraform CI pipeline and outputs the pipeline URLs. Idempotent.
 
-This phase provisions Workload Identity Federation (WIF) so the downstream CI/CD pipelines authenticate via OIDC — no stored secrets, no certificates, no rotation.
+This phase provisions Workload Identity Federation (WIF) so the downstream CI/CD pipelines authenticate via OIDC — no stored secrets, no certificates, no rotation. 
 
 ```bash
 # One time secrets
@@ -219,15 +219,18 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 
 ![alt text](infra/archive/bootstrap.png)
 
+![alt text](infra/archive/bootstrap_outputs.png)
 </details>
 
-#### 1.4 — Apply Main Azure Infrastructure
+---
 
-Trigger the `aks-canary-platform-terraform-cd` pipeline **manually** from Azure DevOps UI.
+#### 1.4 — Apply Main Azure Infrastructure. [Docs](infra/terraform/main/README.md)
+
+> Open the Azure DevOps project page from the bootstrap Terraform outputs. Manually trigger the `aks-canary-platform-terraform-cd` pipeline from the Azure DevOps UI — human approval is required because cloud infrastructure is involved.
 
 **Branch:** `main`
 
-This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights, workbooks, and alerts.
+This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights, workbooks, and alerts. 
 
 <details>
 <summary>▶ Expected output</summary>
@@ -266,7 +269,7 @@ echo "--" >> services/backend/src/trigger.txt
 git add . && git commit -m "Trigger canary deployment" && git push origin main
 ```
 
-Watch live:
+Watch live from the terminal:
 
 ```bash
 kubectl argo rollouts get rollout backend -n task-api -w

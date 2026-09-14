@@ -61,7 +61,8 @@ USAGE
 # ===========================================================================
 # 1. Authentication mode
 # ===========================================================================
-EXPLICIT_AUTH_MODE="${TF_BACKEND_AUTH_MODE:-}"
+export EXPLICIT_AUTH_MODE="${TF_BACKEND_AUTH_MODE:-}"
+export AKS_USE_SERVICE_TAG=true
 
 load_bootstrap_env() {
   if [[ -f "$BOOTSTRAP_ENV_FILE" ]]; then
@@ -108,6 +109,7 @@ resolve_azure_context() {
   AZURE_SUBSCRIPTION_ID="$TF_VAR_subscription_id"
   export AZURE_SUBSCRIPTION_ID
 }
+
 
 # ===========================================================================
 # 3b. Idempotent registration of AKS service tag preview feature
@@ -174,7 +176,7 @@ fetch_azure_devops_ips() {
   local ips_file="$SCRIPT_DIR/.cache/azdo-ips-${region}.json"
   local ips_tfvars="$SCRIPT_DIR/.cache/azdo-ips-${ENVIRONMENT}.tfvars"
   local cache_days="${TF_VAR_azdo_ip_cache_days:-7}"
-  local download_url="https://download.microsoft.com/download/7/1/D/71D86715-5596-4529-9B13-DA13A5DE5B63/ServiceTags_Public_20260824.json"
+  local download_url="https://raw.githubusercontent.com/maciejporebski/azure-ips/main/ServiceTags_Public_Latest.json"
 
   if [[ -f "$ips_file" ]] && [[ $(find "$ips_file" -mtime -${cache_days}) ]]; then
     log "Using cached Azure DevOps IP ranges"
