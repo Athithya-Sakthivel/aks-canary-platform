@@ -406,6 +406,28 @@ else
   log "Key Vault Secrets Officer already assigned – skipping"
 fi
 
+# Grant current user Storage Blob Data Contributor on the state storage account
+# so local `tofu init` / `tofu output` works with use_azuread_auth=true.
+STORAGE_SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${STATE_RG}/providers/Microsoft.Storage/storageAccounts/${STATE_STORAGE_ACC_NAME}"
+
+EXISTING_BLOB=$(az role assignment list \
+  --assignee "$USER_OBJECT_ID" \
+  --role "Storage Blob Data Contributor" \
+  --scope "$STORAGE_SCOPE" \
+  --query "[0].id" -o tsv 2>/dev/null || true)
+
+if [[ -z "$EXISTING_BLOB" ]]; then
+  log "Granting Storage Blob Data Contributor to current user on ${STORAGE_SCOPE}..."
+  az role assignment create \
+    --assignee-object-id "$USER_OBJECT_ID" \
+    --assignee-principal-type User \
+    --role "Storage Blob Data Contributor" \
+    --scope "$STORAGE_SCOPE" \
+    --output none
+else
+  log "Storage Blob Data Contributor already assigned — skipping"
+fi
+
 sleep 30
 
 log "applying"

@@ -11,15 +11,18 @@ IFS=$'\n\t'
 #   - External Secrets Operator (Workload Identity + Azure Key Vault)
 #   - Cloudflared (Cloudflare Tunnel)
 #
+# Idempotent: safe to re-run after cluster recreation or partial failures.
+#
 # Assumes:
 #   - az login already completed
 #   - Terraform/OpenTofu already applied the infra/terraform/main infrastructure
-#   - kubectl, helm, jq, az, curl are installed
+#   - kubectl, helm, jq, az, curl, tofu are installed
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 TERRAFORM_DIR="$REPO_ROOT/infra/terraform/main"
+BOOTSTRAP_ENV_FILE="$TERRAFORM_DIR/.bootstrap.generated.env"
 
 # -----------------------------------------------------------------------------
 # Versions
@@ -44,6 +47,7 @@ CLOUDFLARED_NS="${CLOUDFLARED_NS:-cloudflared}"
 # Logging
 # -----------------------------------------------------------------------------
 log()   { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
+warn()  { printf '[%s] WARN: %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
 fail()  { log "ERROR: $*" >&2; exit 1; }
 
 require_cmd() {
@@ -55,18 +59,54 @@ require_cmd kubectl
 require_cmd helm
 require_cmd jq
 require_cmd curl
+require_cmd tofu
 
 # -----------------------------------------------------------------------------
-# Resolve Azure context and cluster details dynamically
+# Ensure the tofu backend is initialized so `tofu output` works standalone.
+# Uses the bootstrap-generated backend env file if present.
+# -----------------------------------------------------------------------------
+ensure_tofu_backend() {
+  local sub_suffix state_rg state_sa state_container state_prefix
+
+  if [[ -f "$BOOTSTRAP_ENV_FILE" ]]; then
+    # shellcheck disable=SC1090
+    source "$BOOTSTRAP_ENV_FILE"
+  fi
+
+  sub_suffix="${AZURE_SUBSCRIPTION_ID: -6}"
+  state_rg="${TF_BACKEND_RESOURCE_GROUP:-rg-sm-state-${sub_suffix}}"
+  state_sa="${TF_BACKEND_STORAGE_ACCOUNT:-smstatesa${sub_suffix}}"
+  state_container="${TF_BACKEND_CONTAINER:-tfbackend}"
+  state_prefix="${TF_BACKEND_KEY_PREFIX:-main/terraform}"
+
+  cd "$TERRAFORM_DIR"
+  if [[ ! -f .terraform/terraform.tfstate ]]; then
+    log "Initializing tofu backend for outputs..."
+    tofu init -reconfigure -input=false \
+      -backend-config="resource_group_name=${state_rg}" \
+      -backend-config="storage_account_name=${state_sa}" \
+      -backend-config="container_name=${state_container}" \
+      -backend-config="key=${state_prefix}/staging.tfstate" \
+      -backend-config="use_azuread_auth=true" >/dev/null
+  fi
+  cd "$REPO_ROOT"
+}
+
+# -----------------------------------------------------------------------------
+# Resolve Azure context and cluster details
 # -----------------------------------------------------------------------------
 log "Resolving Azure subscription and AKS cluster from Terraform outputs..."
 
 AZURE_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
 [[ -n "$AZURE_SUBSCRIPTION_ID" ]] || fail "Unable to determine current Azure subscription."
 
+ensure_tofu_backend
+
 cd "$TERRAFORM_DIR"
 RESOURCE_GROUP_NAME="$(tofu output -raw resource_group_name 2>/dev/null || true)"
 AKS_CLUSTER_NAME="$(tofu output -raw aks_cluster_name 2>/dev/null || true)"
+cd "$REPO_ROOT"
+
 if [[ -z "$RESOURCE_GROUP_NAME" || -z "$AKS_CLUSTER_NAME" ]]; then
   log "Terraform outputs not available; falling back to az aks list"
   AKS_CLUSTER_JSON="$(az aks list --query "[?tags.project=='task-api' && tags.environment=='staging'] | [0]" -o json 2>/dev/null || true)"
@@ -76,7 +116,6 @@ if [[ -z "$RESOURCE_GROUP_NAME" || -z "$AKS_CLUSTER_NAME" ]]; then
   AKS_CLUSTER_NAME="$(jq -r '.name' <<<"$AKS_CLUSTER_JSON")"
   RESOURCE_GROUP_NAME="$(jq -r '.resourceGroup' <<<"$AKS_CLUSTER_JSON")"
 fi
-cd "$REPO_ROOT"
 
 log "Subscription: $AZURE_SUBSCRIPTION_ID"
 log "Resource Group: $RESOURCE_GROUP_NAME"
@@ -99,18 +138,21 @@ ensure_aks_access() {
   local rg="$1" cluster="$2"
   local current_ip existing_ranges new_ranges
 
-  # Test if API is already reachable
   if kubectl get nodes --request-timeout=10s >/dev/null 2>&1; then
     log "AKS API is already accessible."
     return 0
   fi
 
-  # Fetch current public IP
-  current_ip="$(curl -4 -fsSL https://ifconfig.me 2>/dev/null || true)"
-  if [[ -z "$current_ip" ]]; then
-    log "WARN: cannot determine current public IP; assuming AKS API is accessible."
-    return 0
+  # Ensure aks-preview is installed so service tags are accepted client-side
+  if ! az extension show --name aks-preview >/dev/null 2>&1; then
+    log "Installing aks-preview extension"
+    az extension add --name aks-preview
+  else
+    az extension update --name aks-preview >/dev/null 2>&1 || true
   fi
+
+  current_ip="$(curl -4 -fsSL https://ifconfig.me 2>/dev/null || true)"
+  [[ -n "$current_ip" ]] || { warn "Cannot determine public IP"; return 0; }
 
   existing_ranges="$(az aks show --resource-group "$rg" --name "$cluster" \
     --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv 2>/dev/null || true)"
@@ -121,22 +163,28 @@ ensure_aks_access() {
   elif [[ ",${existing_ranges}," == *",${current_ip}/32,"* ]]; then
     log "Current IP already in authorized ranges."
     return 0
+  elif [[ "$existing_ranges" == "AzureCloud" ]]; then
+    new_ranges="AzureCloud,${current_ip}/32"
   else
     new_ranges="${existing_ranges},${current_ip}/32"
   fi
 
   log "Adding current public IP ${current_ip}/32 to AKS authorized IP ranges..."
-  az aks update --resource-group "$rg" --name "$cluster" \
-    --api-server-authorized-ip-ranges "$new_ranges" \
-    --output none || fail "Failed to update AKS authorized IP ranges"
+  if ! az aks update --resource-group "$rg" --name "$cluster" \
+      --api-server-authorized-ip-ranges "$new_ranges" --output none 2>/dev/null; then
+    log "Mixed service tag + CIDR rejected; retrying with CIDR only"
+    az aks update --resource-group "$rg" --name "$cluster" \
+      --api-server-authorized-ip-ranges "${current_ip}/32" \
+      --output none || fail "Failed to update AKS authorized IP ranges"
+  fi
 
   log "Waiting for authorized IP range propagation..."
   for i in $(seq 1 12); do
     sleep 10
-    if kubectl get nodes --request-timeout=10s >/dev/null 2>&1; then
+    kubectl get nodes --request-timeout=10s >/dev/null 2>&1 && {
       log "AKS API is now accessible."
       return 0
-    fi
+    }
   done
   fail "Timed out waiting for AKS API to become accessible."
 }
@@ -283,9 +331,9 @@ helm upgrade --install external-secrets external-secrets/external-secrets \
 
 kubectl rollout status deployment/external-secrets -n "${ESO_NS}" --timeout=5m
 
-# Fetch ESO identity client ID and tenant ID
+# Fetch ESO identity client ID from Terraform outputs
 cd "$TERRAFORM_DIR"
-eso_client_id="$(tofu output -raw eso_identity_client_id)"
+eso_client_id="$(tofu output -raw eso_identity_client_id 2>/dev/null || true)"
 cd "$REPO_ROOT"
 
 [[ -n "$eso_client_id" ]] || fail "ESO identity client ID not found in Terraform outputs."
@@ -301,11 +349,9 @@ log "Using ESO client ID: ${eso_client_id}"
 log "Using tenant ID: ${TENANT_ID}"
 log "Using Key Vault URL: ${KEYVAULT_URL}"
 
-# Ensure target namespaces exist before ESO creates ExternalSecrets
 kubectl create namespace "${CLOUDFLARED_NS}" --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace "${APP_NS}" --dry-run=client -o yaml | kubectl apply -f -
 
-# Ensure ServiceAccount exists and is annotated for Workload Identity
 kubectl create serviceaccount eso-azure-kv -n "${ESO_NS}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
@@ -317,10 +363,8 @@ kubectl annotate serviceaccount eso-azure-kv -n "${ESO_NS}" \
 kubectl label serviceaccount eso-azure-kv -n "${ESO_NS}" \
   azure.workload.identity/use=true --overwrite
 
-# Remove any previous manually created ClusterSecretStore
 kubectl delete clustersecretstore azure-keyvault --ignore-not-found=true
 
-# Install ESO config chart with Workload Identity overrides
 log "Installing ESO config chart with Workload Identity overrides..."
 helm upgrade --install eso-config "${REPO_ROOT}/infra/k8s/externalsecrets" \
   --namespace "${ESO_NS}" \
@@ -330,7 +374,6 @@ helm upgrade --install eso-config "${REPO_ROOT}/infra/k8s/externalsecrets" \
   --set auth.workloadIdentity.serviceAccountNamespace="${ESO_NS}" \
   --set auth.workloadIdentity.createServiceAccount=false
 
-# Wait for cloudflared-token Secret
 log "Waiting for cloudflared-token Secret to be synced..."
 for i in $(seq 1 60); do
   if kubectl get secret cloudflared-token -n "${CLOUDFLARED_NS}" >/dev/null 2>&1; then

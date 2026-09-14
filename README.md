@@ -224,7 +224,7 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 
 ---
 
-#### 1.4 — Apply Main Azure Infrastructure. [Docs](infra/terraform/main/README.md)
+### PHASE 1.3 — Apply Main Azure Infrastructure. [Docs](infra/terraform/main/README.md)
 
 > Open the Azure DevOps project page from the bootstrap Terraform outputs. Manually trigger the `aks-canary-platform-terraform-cd` pipeline from the Azure DevOps UI — human approval is required because cloud infrastructure is involved.
 
@@ -233,40 +233,71 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights, workbooks, and alerts. 
 
 <details>
-<summary>▶ Expected output</summary>
+<summary>▶ Expected outputs</summary>
 
-<!-- Insert screenshot: Terraform CD success, all resources provisioned -->
+
+![alt text](infra/archive/tf_main_run.png)
+
+![alt text](infra/archive/tf_main_outputs.png)
 
 </details>
 
 ---
 
-### PHASE 2: Canary Deployment
+### PHASE 1.4 — Bootstrap Platform Resources in AKS
 
-#### 2.1 — Trigger Stable Deployment
+Installs the platform layer on the provisioned cluster — Envoy Gateway, Argo Rollouts, External Secrets Operator, and Cloudflared — enabling Gateway API routing, canary deployments, Key Vault secret sync, and outbound-only access. Also adds your IP address to the AKS allowlist.
 
-Modify both services to trigger their CI pipelines:
+```sh
+bash scripts/aks/cluster_bootstrap.sh
+
+kubectl get pods -A | grep -E 'envoy|argo|external-secrets|cloudflared'
+kubectl get gatewayclass eg
+kubectl get gateway -n gateway
+kubectl get clustersecretstore azure-keyvault
+```
+
+<details>
+<summary>▶ Expected outputs</summary>
+
+![alt text](infra/archive/user_id_add.png)
+
+![alt text](infra/archive/aks_platform_setup.png)
+
+</details>
+
+---
+
+## PHASE 2: Progressive Delivery with Automated Rollback
+
+### PHASE 2.1 — Trigger Stable Deployments (v1)
+
+Modify both the frontend and backend services to trigger their CI pipelines:
 
 ```sh
 echo "--" >> services/backend/src/trigger.txt
 echo "--" >> services/frontend/src/trigger.txt
-git add services && git commit -m "Trigger stable deployment" && git push origin main
+git add services && git commit -m "Trigger stable deployments" && git push origin main
 ```
 
-CI builds image → pushes to ACR with SHA tag → CD deploys stable Rollout.
+CI builds the images, pushes them to ACR with a SHA tag, and auto triggers CD pipelines to deploy the stable Rollouts. This deploys a demo application that is accessible at `https://app.<DOMAIN>`.
 
 <details>
-<summary>▶ Expected output</summary>
+<summary>▶ Expected outputs</summary>
 
-<!-- Insert screenshot: CI success, stable rollout healthy -->
+![alt text](infra/archive/cd_triggered.png)
+![alt text](infra/archive/app_demo.png)
 
 </details>
 
-#### 2.2 — Trigger Backend Canary
+---
+
+
+### PHASE 2.2 — Trigger Backend Canary
 
 ```sh
 echo "--" >> services/backend/src/trigger.txt
-git add . && git commit -m "Trigger canary deployment" && git push origin main
+git add . && git commit -m "Triggering backend canary" && git push origin main
 ```
 
 Watch live from the terminal:
@@ -290,7 +321,7 @@ If validation fails, the script auto-rolls back to the previous stable image.
 
 </details>
 
-#### 2.3 — (Optional) Trigger Frontend Canary
+#### 2.3 — Trigger Frontend Canary
 
 ```sh
 echo "--" >> services/frontend/src/trigger.txt
