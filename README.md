@@ -1,14 +1,41 @@
 # Task API Canary Platform
 
-### A production-style reference implementation of progressive delivery on Kubernetes — canary releases, automated rollback, full-stack observability, and zero-trust security on Azure.
+A production-style reference implementation of **progressive delivery on Kubernetes** — canary releases, **automated rollback on validation failure**, full-stack observability, and zero-trust security on Azure.
 
-### Two simple apps (React + Spring Boot) on AKS, exposed via Cloudflare Tunnel — no public IPs on nodes.
+Two simple apps (**React + Spring Boot**) run on **AKS**, exposed via **Cloudflare Tunnel** with no public IPs on nodes. **Argo Rollouts** drives canary traffic shifting through **Envoy Gateway**, while **k6 (load) and Playwright (UI)** validate every promotion before it reaches stable — if validation fails, the rollout **aborts automatically and reverts to the previous stable SHA**, no manual intervention required.
 
-### Argo Rollouts drives canary traffic shifting through Envoy Gateway, with k6 and Playwright validating every promotion before it reaches stable.
+Built with **Azure DevOps CI/CD**, **OIDC federation** (no long-lived secrets in CI), and **Azure Workload Identity** for runtime secret access via External Secrets Operator → Key Vault.
 
 ---
 
-![alt text](infra/archive/canary.gif)
+## Table of Contents
+
+- [What This Demonstrates](#what-this-demonstrates)
+- [Canary Deployment Lifecycle](#canary-deployment-lifecycle)
+- [Architecture](#architecture)
+- [Tech Stack](#tech-stack)
+- [Security Posture](#security-posture)
+- [Repository Layout](#repository-layout)
+- [Deployment Guide](#task-api-canary-platform--step-by-step-deployment-guide)
+  - [Prerequisites](#prerequisites)
+  - [Phase 0 — Local Environment Setup](#phase-0-local-environment-setup)
+  - [Phase 1 — Cloud Infrastructure](#phase-1-set-up-all-cloud-infrastructure)
+    - [1.1 Cloudflare Tunnel + DNS](#phase-11-set-up-cloudflare-tunnel-for-edge-access-and-dns-docs)
+    - [1.2 Azure DevOps Organization](#phase-12-azure-devops-organization-setup-manual-no-api-automation-available)
+    - [1.3 Bootstrap (Terraform backend + Azure DevOps)](#phase-13-bootstrap-azure-devops-terraform-remote-backend-and-secrets-docs)
+    - [1.4 Main Azure Infrastructure](#phase-14--apply-main-azure-infrastructure-docs)
+    - [1.5 Bootstrap Platform Resources in AKS](#phase-15--bootstrap-platform-resources-in-aks)
+  - [Phase 2 — Progressive Delivery with Automated Rollback](#phase-2-progressive-delivery-with-automated-rollback)
+    - [2.1 Stable Deployments (v1)](#phase-21--trigger-stable-deployments-v1)
+    - [2.2 Backend Canary](#phase-22--trigger-backend-canary)
+    - [2.3 Frontend Canary](#phase-23--trigger-frontend-canary)
+  - [Phase 3 — Simulate Failure & Auto-Rollback](#phase-3--simulate-failure-and-auto-rollback-optional)
+  - [Phase 4 — Observability Dashboards](#phase-4-observability-dashboards)
+- [Cleanup](#cleanup)
+
+---
+
+![Canary rollout progressing through traffic-shift steps](infra/archive/canary.gif)
 
 ---
 
@@ -22,7 +49,7 @@
 | **Zero-trust runtime secrets** | Azure Workload Identity → External Secrets Operator → Kubernetes |
 | **Private-by-default networking** | Cloudflare Tunnel ingress, private PostgreSQL endpoint, no public IPs on nodes |
 | **Full observability** | Four Azure Monitor Workbooks fed from browser, backend, and cluster telemetry |
-| **Reproducible local parity** | The same stack runs on a local kind cluster with one script |
+| **Reproducible local parity** | Staging environment is supported in local k8s cluster to reduce azure costs |
 
 ---
 
@@ -183,10 +210,10 @@ az login
 Creates DNS records and a Cloudflare Tunnel that securely routes traffic to the cluster — no load balancers or public IPs needed. A Global API Key is required once for simplified automation. The script waits for you to authorize the Cloudflare Tunnel with your domain.
 
 ```sh
-export CLOUDFLARE_ACCOUNT_ID=   # https://dash.cloudflare.com/profile/api-tokens > API Keys
-export CLOUDFLARE_GLOBAL_API_KEY= # Cloudflare dashboard > Account Home > Search and enter "Copy account ID".
-export CLOUDFLARE_EMAIL=       # example: "athithya651@gmail.com"
-export DOMAIN=                 # example: "athithya.site"
+export CLOUDFLARE_ACCOUNT_ID=       # Cloudflare dashboard > Account Home > Search and enter "Copy account ID".
+export CLOUDFLARE_GLOBAL_API_KEY=   # https://dash.cloudflare.com/profile/api-tokens > API Keys
+export CLOUDFLARE_EMAIL=            # example: "athithya651@gmail.com"
+export DOMAIN=                      # example: "athithya.site"
 bash infra/terraform/edge/run.sh --apply
 ```
 
@@ -218,9 +245,9 @@ Microsoft recommends using GitHub as the primary repository and source of truth 
 
 ---
 
-### PHASE 1.2: Bootstrap Azure DevOps, Terraform remote Backend and secrets. [Docs](infra/terraform/bootstrap/README.md)
+### PHASE 1.3: Bootstrap Azure DevOps, Terraform remote Backend and secrets. [Docs](infra/terraform/bootstrap/README.md)
 
-This script provisions the Terraform state backend and bootstraps Azure DevOps (project, GitHub service connection, OIDC federation, Key vault, service connections, and security scan pipeline). Upon success, it trigger Terraform CI pipeline and outputs the pipeline URLs. Idempotent.
+This script provisions the Terraform state backend and bootstraps Azure DevOps (project, GitHub service connection, OIDC federation, Key vault, service connections, and security scan pipeline). Upon success, it triggers Terraform CI pipeline and outputs the pipeline URLs. Idempotent.
 
 This phase provisions Workload Identity Federation (WIF) so the downstream CI/CD pipelines authenticate via OIDC — no stored secrets, no certificates, no rotation. 
 
@@ -257,7 +284,7 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 
 ---
 
-### PHASE 1.3 — Apply Main Azure Infrastructure. [Docs](infra/terraform/main/README.md)
+### PHASE 1.4 — Apply Main Azure Infrastructure. [Docs](infra/terraform/main/README.md)
 
 > Open the Azure DevOps project page from the bootstrap Terraform outputs. Manually trigger the `aks-canary-platform-terraform-cd` pipeline from the Azure DevOps UI — human approval is required because cloud infrastructure is involved.
 
@@ -279,7 +306,7 @@ This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights,
 
 ---
 
-### PHASE 1.4 — Bootstrap Platform Resources in AKS
+### PHASE 1.5 — Bootstrap Platform Resources in AKS
 
 Installs the platform layer on the provisioned cluster — Envoy Gateway, Argo Rollouts, External Secrets Operator, and Cloudflared — enabling Gateway API routing, canary deployments, Key Vault secret sync, and outbound-only access. Also adds your IP address to the AKS allowlist.
 
@@ -538,7 +565,7 @@ bash infra/terraform/edge/run.sh --destroy
 export TF_BACKEND_AUTH_MODE=cli
 bash infra/terraform/main/run.sh --destroy --env staging --yes-delete
 
-# 3. Bootstrap resources + Azure DevOps
+# 3. Terraform remote Backend and secrets
 bash infra/terraform/bootstrap/bootstrap.sh --delete --force
 ```
 
@@ -550,3 +577,5 @@ Then manually delete the Azure DevOps organization if no longer needed.
 ![alt text](infra/archive/destroy.png)
 
 </details>
+
+---
