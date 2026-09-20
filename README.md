@@ -104,7 +104,7 @@ External traffic enters through a Cloudflare Tunnel (outbound-only from the clus
 
 ## Repository Layout
 
-```
+```bash
 aks-canary-platform/
 ├── azure-pipelines/        CI/CD pipelines, deploy scripts, k6 + Playwright tests
 ├── infra/
@@ -217,16 +217,16 @@ export DOMAIN=                      # example: "athithya.site"
 bash infra/terraform/edge/run.sh --apply
 ```
 
-<details>
-<summary>▶ Expected outputs</summary>
 
 ![alt text](infra/archive/cloudflare_login.png)
----
-![alt text](infra/archive/authorize_tunnel.png)
----
-![alt text](infra/archive/cloudflare_tf_outputs.png)
 
-</details>
+---
+
+![alt text](infra/archive/authorize_tunnel.png)
+
+---
+
+![alt text](infra/archive/cloudflare_tf_outputs.png)
 
 ---
 
@@ -236,12 +236,7 @@ If you do not already have an Azure DevOps organization, create one via the [off
 
 Microsoft recommends using GitHub as the primary repository and source of truth for source code instead of Azure Repos, with Azure DevOps focused on CI/CD orchestration. This guide follows that recommended approach.
 
-<details>
-<summary>▶ Expected output</summary>
-
 ![alt text](infra/archive/azure_devops_org_creation.png)
-
-</details>
 
 ---
 
@@ -271,16 +266,12 @@ sleep 5
 git add . && git commit -m "bootstrap complete" && git push origin main
 ```
 
-<details>
-<summary>▶ Expected outputs</summary>
-
 ![alt text](infra/archive/azdo_pat_create.png)
 
 ---
 
 ![alt text](infra/archive/bootstrap_outputs.png)
 
-</details>
 
 ---
 
@@ -292,17 +283,11 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 
 This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights, workbooks, and alerts. 
 
-<details>
-<summary>▶ Expected outputs</summary>
-
-
 ![alt text](infra/archive/tf_main_run.png)
 
 ---
 
 ![alt text](infra/archive/tf_main_outputs.png)
-
-</details>
 
 ---
 
@@ -319,16 +304,11 @@ kubectl get gateway -n gateway
 kubectl get clustersecretstore azure-keyvault
 ```
 
-<details>
-<summary>▶ Expected outputs</summary>
-
 ![alt text](infra/archive/user_ip_add.png)
 
 ---
 
 ![alt text](infra/archive/kube_system_setup.png)
-
-</details>
 
 ---
 
@@ -346,13 +326,8 @@ git add services && git commit -m "Trigger stable deployments" && git push origi
 
 CI builds the images, pushes them to ACR with a SHA tag, and auto triggers CD pipelines to deploy the stable Rollouts. This deploys a demo application that is accessible at `https://app.<DOMAIN>`.
 
-<details>
-<summary>▶ Expected outputs</summary>
-
 ![alt text](infra/archive/cd_triggered.png)
 ![alt text](infra/archive/app_demo.png)
-
-</details>
 
 ---
 
@@ -378,12 +353,7 @@ The canary progresses through three steps. If validation fails, the script autom
 kubectl argo rollouts get rollout backend -n task-api -w
 ```
 
-<details>
-<summary>▶ Expected output</summary>
-
 ![alt text](infra/archive/backend_canary_initial.png)
-
-</details>
 
 ---
 
@@ -402,13 +372,9 @@ The frontend canary runs **Playwright** and **k6** validation against the canary
 kubectl argo rollouts get rollout frontend -n task-api -w
 ```
 
-<details>
-<summary>▶ Expected output</summary>
-
 ![alt text](infra/archive/frontend_canary_initial.png)
 ![alt text](infra/archive/frontend_canary_final.png)
 
-</details>
 
 ---
 
@@ -460,13 +426,8 @@ kubectl argo rollouts get rollout backend -n task-api -w
 
 Expected sequence: canary fails validation → `on_exit` trap fires → `argo rollouts abort` → previous stable SHA restored → rollout reports `Healthy`.
 
-<details>
-<summary>▶ Expected outputs</summary>
-
 ![alt text](infra/archive/intentional_error.png)
 ![alt text](infra/archive/rollback_to_stable.png)
-
-</details>
 
 ---
 
@@ -483,12 +444,8 @@ The `force-sync` annotation makes ESO re-read the correct `DATABASEURL` from Key
 
 ---
 
-<details>
-<summary>▶ Expected output</summary>
-
 ![alt text](infra/archive/latest_revision_final_stable.png)
 
-</details>
 
 ---
 
@@ -496,7 +453,7 @@ The `force-sync` annotation makes ESO re-read the correct `DATABASEURL` from Key
 
 Three telemetry layers feed a single workspace-based Application Insights resource:
 
-```
+```sh
 ┌─────────────────────┐  ┌─────────────────────┐  ┌─────────────────────┐
 │ Browser (JS SDK)    │  │ Backend (Java agent)│  │ Kubernetes logs     │
 │ ───────────────     │  │ ───────────────     │  │ ───────────────     │
@@ -541,14 +498,11 @@ Three telemetry layers feed a single workspace-based Application Insights resour
 3. Select a workbook, e.g. **Task API Application SLO**
 4. Click **Open Workbook**
 
-<details>
-<summary>▶ Expected outputs</summary>
 
 ![alt text](infra/archive/app_insights.png)
 ![alt text](infra/archive/task_api_app_slo_1.png)
 ![alt text](infra/archive/task_api_app_slo_2.png)
 ![alt text](infra/archive/alert.png)
-</details>
 
 ---
 
@@ -571,11 +525,7 @@ bash infra/terraform/bootstrap/bootstrap.sh --delete --force
 
 Then manually delete the Azure DevOps organization if no longer needed.
 
-<details>
-<summary>▶ Expected output</summary>
-
 ![alt text](infra/archive/destroy.png)
 
-</details>
 
 ---
