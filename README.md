@@ -1,10 +1,14 @@
-# Task API Canary Platform
+# Self-Healing Canary Deployments on AKS
 
 A production-style reference implementation of **progressive delivery on Kubernetes** — canary releases, **automated rollback on validation failure**, full-stack observability, and zero-trust security on Azure.
 
-Two simple apps (**React + Spring Boot**) run on **AKS**, exposed via **Cloudflare Tunnel** with no public IPs on nodes. **Argo Rollouts** drives canary traffic shifting through **Envoy Gateway**, while **k6 (load) and Playwright (UI)** validate every promotion before it reaches stable — if validation fails, the rollout **aborts automatically and reverts to the previous stable SHA**, no manual intervention required.
+**Argo Rollouts** drives canary traffic shifting through **Envoy Gateway** (`0% → 10% → 100%`), while **k6** (load) and **Playwright** (UI) validate each canary revision before promotion to stable. If validation fails, the rollout **aborts automatically and reverts to the previous stable SHA** — no manual intervention required.
 
-Built with **Azure DevOps CI/CD**, **OIDC federation** (no long-lived secrets in CI), and **Azure Workload Identity** for runtime secret access via External Secrets Operator → Key Vault.
+The demo apps are user-facing (a React SPA and a Spring Boot API), but the platform's purpose is to demonstrate advanced deployment patterns, not to serve as a production product. The platform runs on AKS and is exposed via Cloudflare Tunnel, with no public IPs on the nodes.
+
+Built with **Azure DevOps CI/CD**, **OIDC federation** (no long-lived secrets), and **Azure Workload Identity** for runtime secret access via **External Secrets Operator → Key Vault**.
+
+Every component is documented and reproducible end-to-end, so you can stand up your own copy and trace each design decision.
 
 ---
 
