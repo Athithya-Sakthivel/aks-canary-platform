@@ -1,59 +1,24 @@
 # Self-Healing Canary Deployments on AKS
 
-A production-style reference implementation of **progressive delivery on Kubernetes** — canary releases, **automated rollback on validation failure**, full-stack observability, and zero-trust security on Azure.
+An end-to-end **Kubernetes Progressive Delivery and Reliability Platform** built on Azure Kubernetes Service (AKS). It demonstrates controlled canary releases, automated rollback, full-stack observability, and zero-trust security using modern cloud-native technologies.
 
-**Argo Rollouts** drives canary traffic shifting through **Envoy Gateway** (`0% → 10% → 100%`), while **k6** (load) and **Playwright** (UI) validate each canary revision before promotion to stable. If validation fails, the rollout **aborts automatically and reverts to the previous stable SHA** — no manual intervention required.
+The platform uses **Argo Rollouts** and **Envoy Gateway** to gradually shift traffic between stable and canary versions **(0% → 10% → 100%)**. Each canary release is validated using **k6** for load testing and **Playwright** for UI testing before promotion. If validation fails, Argo Rollouts **automatically aborts the deployment and restores the previous stable revision**, without requiring manual intervention.
 
-The demo apps are user-facing (a React SPA and a Spring Boot API), but the platform's purpose is to demonstrate advanced deployment patterns, not to serve as a production product. The platform runs on AKS and is exposed via Cloudflare Tunnel, with no public IPs on the nodes.
-
-Built with **Azure DevOps CI/CD**, **OIDC federation** (no long-lived secrets), and **Azure Workload Identity** for runtime secret access via **External Secrets Operator → Key Vault**.
-
-Every component is documented and reproducible end-to-end, so you can stand up your own copy and trace each design decision.
+**The entire setup is documented and reproducible**, allowing developers to deploy the platform, explore its architecture, and understand how each component works together.
 
 ---
 
-## Table of Contents
-
-- [What This Demonstrates](#what-this-demonstrates)
-- [Canary Deployment Lifecycle](#canary-deployment-lifecycle)
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Security Posture](#security-posture)
-- [Repository Layout](#repository-layout)
-- [Deployment Guide](#task-api-canary-platform--step-by-step-deployment-guide)
-  - [Prerequisites](#prerequisites)
-  - [Phase 0 — Local Environment Setup](#phase-0-local-environment-setup)
-  - [Phase 1 — Cloud Infrastructure](#phase-1-set-up-all-cloud-infrastructure)
-    - [1.1 Cloudflare Tunnel + DNS](#phase-11-set-up-cloudflare-tunnel-for-edge-access-and-dns-docs)
-    - [1.2 Azure DevOps Organization](#phase-12-azure-devops-organization-setup-manual-no-api-automation-available)
-    - [1.3 Bootstrap (Terraform backend + Azure DevOps)](#phase-13-bootstrap-azure-devops-terraform-remote-backend-and-secrets-docs)
-    - [1.4 Main Azure Infrastructure](#phase-14--apply-main-azure-infrastructure-docs)
-    - [1.5 Bootstrap Platform Resources in AKS](#phase-15--bootstrap-platform-resources-in-aks)
-  - [Phase 2 — Progressive Delivery with Automated Rollback](#phase-2-progressive-delivery-with-automated-rollback)
-    - [2.1 Stable Deployments (v1)](#phase-21--trigger-stable-deployments-v1)
-    - [2.2 Backend Canary](#phase-22--trigger-backend-canary)
-    - [2.3 Frontend Canary](#phase-23--trigger-frontend-canary)
-  - [Phase 3 — Simulate Failure & Auto-Rollback](#phase-3--simulate-failure-and-auto-rollback-optional)
-  - [Phase 4 — Observability Dashboards](#phase-4-observability-dashboards)
-- [Cleanup](#cleanup)
-
----
-
-![Canary rollout progressing through traffic-shift steps](infra/archive/canary.gif)
-
----
-
-## What This Demonstrates
+## What This Project Demonstrates
 
 | Capability | Implementation |
-|-----------|----------------|
-| **Progressive delivery** | Argo Rollouts canary with 0% → 10% → 100% traffic shifting |
-| **Automated rollback** | Fails fast on bad canary; reverts to previous stable SHA with no manual intervention |
-| **Zero-trust CI/CD** | OIDC federation — no long-lived service principal secrets |
-| **Zero-trust runtime secrets** | Azure Workload Identity → External Secrets Operator → Kubernetes |
-| **Private-by-default networking** | Cloudflare Tunnel ingress, private PostgreSQL endpoint, no public IPs on nodes |
-| **Full observability** | Four Azure Monitor Workbooks fed from browser, backend, and cluster telemetry |
-| **Reproducible local parity** | Staging environment is supported in local k8s cluster to reduce azure costs |
+|---|---|
+| **Progressive Delivery** | Argo Rollouts with gradual traffic shifting (0% → 10% → 100%). |
+| **Automated Rollback** | Automatically aborts failed canary releases and restores the previous stable revision. |
+| **Secure CI/CD** | Azure DevOps with OIDC federation, eliminating long-lived service principal secrets. |
+| **Secure Runtime Secrets** | Azure Workload Identity with External Secrets Operator and Azure Key Vault. |
+| **Private Networking & Network Security** | Cloudflare Tunnel for ingress, private PostgreSQL endpoint, no public IPs on AKS nodes, and **Cilium CNI** for Kubernetes pod networking and network policies. |
+| **Full-Stack Observability** | Four Azure Monitor Workbooks covering browser, backend, and Kubernetes telemetry. |
+| **Local Staging Environment** | Supports a local Kubernetes staging environment to reduce Azure infrastructure costs. |
 
 ---
 
@@ -61,7 +26,7 @@ Every component is documented and reproducible end-to-end, so you can stand up y
 
 Every canary follows the same safe path. If validation fails at any step, the rollout aborts and the previous stable version continues serving traffic — no manual rollback required.
 
-![alt text](infra/archive/canary_deployment_lifecycle.png)
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/ac49cfa4-103d-4d79-8e9f-972a8baf9dd1" />
 
 ---
 
@@ -69,11 +34,12 @@ Every canary follows the same safe path. If validation fails at any step, the ro
 
 External traffic enters through a Cloudflare Tunnel (outbound-only from the cluster), lands on Envoy Gateway, and is routed to Argo Rollouts-managed stable and canary ReplicaSets. Azure resources — AKS, PostgreSQL, Key Vault, Log Analytics — are provisioned entirely by OpenTofu.
 
-![alt text](infra/archive/system_architecture.png)
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/72cde831-bc5b-44f5-8d55-f3314613b500" />
 
 ---
 
-## Tech Stack
+<details>
+<summary><h2>Tech Stack</h2></summary>
 
 | Layer | Technology |
 |-------|------------|
@@ -89,9 +55,9 @@ External traffic enters through a Cloudflare Tunnel (outbound-only from the clus
 | **Observability** | Application Insights, Log Analytics, Azure Monitor Workbooks, Burn-Rate Alerts |
 | **Testing** | k6 (load), Playwright (UI), Trivy + OpenGrep (security scan) |
 
----
-
-## Security Posture
+</details>
+<details>
+<summary><h2>Security Posture</h2></summary>
 
 | Control | Implementation |
 |---------|----------------|
@@ -103,11 +69,10 @@ External traffic enters through a Cloudflare Tunnel (outbound-only from the clus
 | **Hardened pods** | Non-root users, read-only root filesystems, dropped capabilities |
 | **Default-deny networking** | Cilium NetworkPolicies enforce zero-trust pod-to-pod traffic |
 | **Least-privilege RBAC** | Separate CI (plan-only) and CD (deploy) identities |
-
----
-
-## Repository Layout
-
+</details>
+<details>
+<summary><h2>Repository Layout</h2></summary>
+  
 ```bash
 aks-canary-platform/
 ├── azure-pipelines/        CI/CD pipelines, deploy scripts, k6 + Playwright tests
@@ -124,6 +89,7 @@ aks-canary-platform/
     ├── backend/            Spring Boot API with custom Micrometer metrics
     └── frontend/           React SPA with Application Insights browser SDK
 ```
+</details>
 
 ---
 
@@ -222,15 +188,20 @@ bash infra/terraform/edge/run.sh --apply
 ```
 
 
-![alt text](infra/archive/cloudflare_login.png)
+<details>
+<summary>▶ Cloudflare tunnel setup — login, authorization, and Terraform outputs</summary>
+
+![Cloudflare login](infra/archive/cloudflare_login.png)
 
 ---
 
-![alt text](infra/archive/authorize_tunnel.png)
+![Authorize tunnel](infra/archive/authorize_tunnel.png)
 
 ---
 
-![alt text](infra/archive/cloudflare_tf_outputs.png)
+![Cloudflare Terraform outputs](infra/archive/cloudflare_tf_outputs.png)
+
+</details>
 
 ---
 
@@ -240,7 +211,12 @@ If you do not already have an Azure DevOps organization, create one via the [off
 
 Microsoft recommends using GitHub as the primary repository and source of truth for source code instead of Azure Repos, with Azure DevOps focused on CI/CD orchestration. This guide follows that recommended approach.
 
+<details>
+<summary>▶ Azure DevOps organization creation</summary>
+
 ![alt text](infra/archive/azure_devops_org_creation.png)
+
+</details>
 
 ---
 
@@ -270,11 +246,21 @@ sleep 5
 git add . && git commit -m "bootstrap complete" && git push origin main
 ```
 
+<details>
+<summary>▶ Azure DevOps PAT creation</summary>
+
 ![alt text](infra/archive/azdo_pat_create.png)
+
+</details>
 
 ---
 
+<details>
+<summary>▶ Bootstrap outputs</summary>
+
 ![alt text](infra/archive/bootstrap_outputs.png)
+
+</details>
 
 
 ---
@@ -287,11 +273,21 @@ git add . && git commit -m "bootstrap complete" && git push origin main
 
 This provisions AKS, PostgreSQL, ACR, VNet, Log Analytics, Application Insights, workbooks, and alerts. 
 
+<details>
+<summary>▶ Terraform main pipeline run</summary>
+
 ![alt text](infra/archive/tf_main_run.png)
+
+</details>
 
 ---
 
+<details>
+<summary>▶ Terraform main outputs</summary>
+
 ![alt text](infra/archive/tf_main_outputs.png)
+
+</details>
 
 ---
 
@@ -308,11 +304,21 @@ kubectl get gateway -n gateway
 kubectl get clustersecretstore azure-keyvault
 ```
 
+<details>
+<summary>▶ AKS allowlist — user IP added</summary>
+
 ![alt text](infra/archive/user_ip_add.png)
+
+</details>
 
 ---
 
+<details>
+<summary>▶ Platform pods verification (kube-system)</summary>
+
 ![alt text](infra/archive/kube_system_setup.png)
+
+</details>
 
 ---
 
@@ -330,8 +336,15 @@ git add services && git commit -m "Trigger stable deployments" && git push origi
 
 CI builds the images, pushes them to ACR with a SHA tag, and auto triggers CD pipelines to deploy the stable Rollouts. This deploys a demo application that is accessible at `https://app.<DOMAIN>`.
 
+<details>
+<summary>▶ CD pipeline triggered and demo app is accessible from internet</summary>
+
 ![alt text](infra/archive/cd_triggered.png)
+
 ![alt text](infra/archive/app_demo.png)
+
+</details>
+
 
 ---
 
@@ -376,13 +389,15 @@ The frontend canary runs **Playwright** and **k6** validation against the canary
 kubectl argo rollouts get rollout frontend -n task-api -w
 ```
 
-![alt text](infra/archive/frontend_canary_initial.png)
-![alt text](infra/archive/frontend_canary_final.png)
-
+![Frontend canary — initial](infra/archive/frontend_canary_initial.png)
 
 ---
 
-## PHASE 3 — Simulate Failure and Auto-Rollback (Optional)
+![Frontend canary — final](infra/archive/frontend_canary_final.png)
+
+---
+
+## PHASE 3 — Simulate Failure and Auto-Rollback
 
 Force a canary failure to demonstrate Argo Rollouts reverting to the previous stable release.
 
@@ -430,8 +445,9 @@ kubectl argo rollouts get rollout backend -n task-api -w
 
 Expected sequence: canary fails validation → `on_exit` trap fires → `argo rollouts abort` → previous stable SHA restored → rollout reports `Healthy`.
 
-![alt text](infra/archive/intentional_error.png)
-![alt text](infra/archive/rollback_to_stable.png)
+![Intentional error](infra/archive/intentional_error.png)
+
+![Rollback to stable](infra/archive/rollback_to_stable.png)
 
 ---
 
@@ -448,7 +464,12 @@ The `force-sync` annotation makes ESO re-read the correct `DATABASEURL` from Key
 
 ---
 
+<details>
+<summary>▶ Latest revision — final stable state</summary>
+
 ![alt text](infra/archive/latest_revision_final_stable.png)
+
+</details>
 
 
 ---
@@ -503,17 +524,18 @@ Three telemetry layers feed a single workspace-based Application Insights resour
 4. Click **Open Workbook**
 
 
-![alt text](infra/archive/app_insights.png)
-![alt text](infra/archive/task_api_app_slo_1.png)
-![alt text](infra/archive/task_api_app_slo_2.png)
-![alt text](infra/archive/alert.png)
+![Task API Application SLO — view 1](infra/archive/task_api_app_slo_1.png)
+
+![Task API Application SLO — view 2](infra/archive/task_api_app_slo_2.png)
+
+![Burn-rate alert](infra/archive/alert.png)
 
 ---
 
 
 ## Cleanup
 
-Destroy all infrastructure in reverse order:
+Destroy all infrastructure in reverse order to ensure terraform state is not wiped out prematurely:
 
 ```bash
 # 1. Cloudflare edge
@@ -529,7 +551,12 @@ bash infra/terraform/bootstrap/bootstrap.sh --delete --force
 
 Then manually delete the Azure DevOps organization if no longer needed.
 
+<details>
+<summary>▶ Cleanup output</summary>
+
 ![alt text](infra/archive/destroy.png)
+
+</details>
 
 
 ---
