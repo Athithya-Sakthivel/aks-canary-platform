@@ -2,7 +2,7 @@
 
 A production-style reference implementation of **progressive delivery on Kubernetes**: canary releases, **automated rollback on validation failure**, full-stack observability, and zero-trust security on Azure.
 
-**Argo Rollouts** shifts canary traffic through **Envoy Gateway** in three steps: `0% → 10% → 100%`. Before each promotion, **k6** (load) and **Playwright** (UI) validate the canary revision. If validation fails, the `on_exit` trap runs `argo rollouts abort`, which restores the previous stable SHA with zero manual intervention.
+**Argo Rollouts** shifts canary traffic through **Envoy Gateway** in three stages: `0% → 10% → 100%`. Before each promotion, **k6** (load) and **Playwright** (UI) validate the canary revision. If validation fails, the `on_exit` trap runs `argo rollouts abort`, which restores the previous stable SHA with zero manual intervention.
 
 The demo apps are user-facing (a React SPA and a Spring Boot API), but the platform's purpose is to demonstrate advanced deployment patterns, not to serve as a production product. The platform runs on AKS and is exposed via Cloudflare Tunnel, with no public IPs on the nodes.
 
@@ -31,7 +31,7 @@ Every component is documented and reproducible end-to-end, so you can stand up y
     - [2.1 Stable Deployments (v1)](#phase-21--trigger-stable-deployments-v1)
     - [2.2 Backend Canary](#phase-22--trigger-backend-canary)
     - [2.3 Frontend Canary](#phase-23--trigger-frontend-canary)
-  - [Phase 3 — Simulate Failure & Auto-Rollback](#phase-3--simulate-failure-and-auto-rollback-optional)
+  - [Phase 3: Trigger a Real Failure and Verify Auto-Rollback](#phase-3-trigger-a-real-failure-and-verify-auto-rollback)
   - [Phase 4 — Observability Dashboards](#phase-4-observability-dashboards)
 - [Cleanup](#cleanup)
 
@@ -194,12 +194,7 @@ az login
 ```
 
 
-<details>
-<summary>▶ Expected output</summary>
-
 ![](infra/archive/azure_login_success.png)
-
-</details>
 
 
 ---
@@ -379,7 +374,7 @@ kubectl argo rollouts get rollout frontend -n task-api -w
 
 ---
 
-## PHASE 3 — Simulate Failure and Auto-Rollback (Optional)
+## Phase 3: Trigger a Real Failure and Verify Auto-Rollback
 
 Force a canary failure to demonstrate Argo Rollouts reverting to the previous stable release.
 
@@ -510,7 +505,7 @@ Three telemetry layers feed a single workspace-based Application Insights resour
 
 ## Cleanup
 
-Destroy all infrastructure in reverse order:
+Destroy all infrastructure in reverse order to ensure terraform state is not wiped out prematurely:
 
 ```bash
 # 1. Cloudflare edge
